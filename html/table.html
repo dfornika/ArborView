@@ -2,6 +2,11 @@
 <html>
 <head>
     <style>
+        foreignObject table {
+            font-family: monospace, monospace;
+            white-space: nowrap;
+        }
+
         .inline-block-child {
             display: inline-block;
         }
@@ -223,6 +228,7 @@
         const DATA = __DEADFOOD__;
         const DEBUG = false;
         const TREE_OFFSET = 100;
+        const TREE_TOP_MARGIN = 50; // Space for metadata table headers
         var METDATA_TABLE_NON_FULL_SCREEEN_HEIGTH = null; //before changing to full screen mode save the current size of the metadata table
         var NEWICK = null;
         var tree_root = null;
@@ -631,7 +637,7 @@
                 const width = parseInt(ele_style.width)-TREE_OFFSET;
     
                 //var width = window.innerWidth;
-                const marginTop = 40;
+                const marginTop = 40 + TREE_TOP_MARGIN; // Add space for metadata headers
                 const marginRight = 10;
                 const marginBottom = 30; // updated for viewing
                 const marginLeft = 40;
@@ -881,7 +887,7 @@
                 var ele = document.getElementById("TreeData");
                 var ele_style = window.getComputedStyle(ele);
                 const width = parseInt(ele_style.width)-TREE_OFFSET;
-                const marginTop = 40;
+                const marginTop = 40 + TREE_TOP_MARGIN;
                 const marginRight = 10;
                 const marginBottom = 30; // updated for viewing
                 const marginLeft = 40;
@@ -1503,7 +1509,7 @@
 
                 
                 //const width = window.innerWidth;
-                const marginTop = 40;
+                const marginTop = 40 + TREE_TOP_MARGIN;
                 const marginRight = 10;
                 const marginBottom = 30;
                 const marginLeft = 40;
@@ -2792,80 +2798,214 @@
          * updateLeafNodeLabels(MetaDataMap);
          */
          function updateLeafNodeLabels(MetaDataMap) {
+           const svg = d3.select("#TreeSVG");
+           const treeContainer = svg.select('g[cursor="pointer"][pointer-events="all"]');
+    
+           if (treeContainer.empty() || svg.empty()) {
+             console.warn("Tree container not found.");
+             return;
+           }
+
+           const isEmpty = !MetaDataMap || MetaDataMap.size === 0;
+           const selectedFields = Array.from(document.querySelectorAll('#dropdown_append_metadata2nodes .metadata-field-checkbox:checked'))
+                 .map(cb => cb.value);
+
+           // Remove any existing metadata table
+           svg.selectAll("#metadata-table-container").remove();
+
+           if (isEmpty || selectedFields.length === 0) {
+             svg.selectAll("g.leaf-node").each(function () {
+               const g = d3.select(this);
+               const nodeId = this.id;
             
-            const svg = d3.select("#TreeSVG")
-            const treeContainer = svg.select('g[cursor="pointer"][pointer-events="all"]')
-            const svgAttrWidth = svg.attr("width")
-            const oldWidth = treeContainer.node().getBBox().width
+               g.selectAll("text")
+                 .filter(function () {
+                   return d3.select(this).text().startsWith(nodeId);
+                 })
+                 .text(nodeId)
+                 .attr("class", "leaf-node-label");
+             });
+             return;
+           }
 
-            
-            if (treeContainer.empty()) {
-                console.warn("Main tree container group not found.");
-                return;
-            }
+           console.debug("User selected these fields:", selectedFields);
 
-            if (svg.empty()) {
-                console.warn("Tree SVG not found.");
-                return;
-            }
+           // Collect all leaf nodes with their positions and metadata
+           const leafData = [];
+           let minY = Infinity;
+           let maxY = -Infinity;
+           let maxX = -Infinity;
 
-            //update leaf nodes update labels
-            const isEmpty = !MetaDataMap || MetaDataMap.size === 0;
-
-            const selectedFields = Array.from(document.querySelectorAll('#dropdown_append_metadata2nodes .metadata-field-checkbox:checked'))
-                .map(cb => cb.value);
-
-            console.debug("User selected these fields:", selectedFields);
-                        
-            let missingMetadataNodes = new Set();
-            svg.selectAll("g.leaf-node").each(function () {
-                const g = d3.select(this);
-                const nodeId = this.id;
-                if (isEmpty) {
-                    newLabel = `${nodeId}`;
-                } else {
-                    const joinedFields = MetaDataMap.get(nodeId);
-                    const hasValue = typeof joinedFields === "string" && joinedFields.trim() !== "";
-                    if (!hasValue) missingMetadataNodes.add(nodeId);
-                    /** @remarks
-                      Removed the .trim() on joinedFields as the whitespace is required for padding.
-                      trimEnd()  would work, but if we had more options for justifying text in 
-                      the future in may create some problems.
-                    */
-                    newLabel = hasValue ? `${joinedFields}` : nodeId;
-                }
-                g.selectAll("text")
-                    .filter(function () {
-                        // Only update text elements that start with the nodeId
-                        return d3.select(this).text().startsWith(nodeId);
-                    })
-                    .text(newLabel).attr("class", "leaf-node-label");
-            });
-            if (missingMetadataNodes.size > 0) {
-                console.warn(`Metadata missing for ${missingMetadataNodes.size} nodes:`, Array.from(missingMetadataNodes));
-            }
-
- 
-
-
-            const newWidth = treeContainer.node().getBBox().width
-            const newHeight = treeContainer.node().getBBox().height
-            const viewBoxAttr = svg.attr("viewBox")
-            if (!viewBoxAttr) {
-                console.warn("viewBox not yet initialized by chart function.");
-                return; 
-            }
-            const [minX, minY, width, height] = viewBoxAttr.split(/[\s,]+/).map(Number)
-            // Update the width of the svg element
-            svg.attr("width", newWidth)
-               .attr("height", newHeight)
-               .attr("viewBox", `${minX} ${minY} ${newWidth} ${newHeight}`)
-            svg.style.overflow = "scroll";
+           svg.selectAll("g.leaf-node").each(function () {
+             const g = d3.select(this);
+             const nodeId = this.id;
+             const transform = g.attr("transform");
         
+             const match = transform && transform.match(/translate\(([^,]+),\s*([^)]+)\)/);
+             if (match) {
+               const x = parseFloat(match[1]);
+               const y = parseFloat(match[2]);
+            
+               maxX = Math.max(maxX, x);
+               minY = Math.min(minY, y);
+               maxY = Math.max(maxY, y);
+            
+               const metadataString = MetaDataMap.get(nodeId);
+               const parts = metadataString ? metadataString.split(" | ") : [nodeId];
+               const sampleId = parts[0];
+               const metadataValues = parts.slice(1);
+            
+               leafData.push({
+                 nodeId,
+                 x,
+                 y,
+                 sampleId,
+                 metadataValues
+               });
+             }
+           });
 
+           // Sort by y position
+           leafData.sort((a, b) => a.y - b.y);
+           console.debug("First leaf node is: ", leafData[0])
+           
+           // Calculate actual row height from tree spacing
+           let rowHeight = 20; // Default fallback
+           if (leafData.length > 1) {
+             const spacings = [];
+             for (let i = 1; i < leafData.length; i++) {
+               spacings.push(leafData[i].y - leafData[i-1].y);
+             }
+             console.debug("Computed spacings: ", spacings)
+             rowHeight = spacings.reduce((a, b) => a + b, 0) / spacings.length;
+             rowHeight -= 0.95;   // 0.95 is a "Fudge factor"
+             console.debug(`Calculated row height: ${rowHeight}px from tree spacing`);
+           }
 
-          
-        }
+           // Calculate dimensions
+           const fontSize = 12;
+           const headerHeight = rowHeight;
+           const cellPadding = 8;
+    
+           // Calculate space needed beyond leaf labels
+           const maxLabelLength = Math.max(...leafData.map(d => d.sampleId.length));
+           const estimatedLabelWidth = maxLabelLength * 7.2;
+           const leftMargin = estimatedLabelWidth + 40; // Extra buffer to avoid overlap
+    
+           // Calculate column widths
+           const columnWidths = [];
+    
+           const maxIdLength = Math.max(...leafData.map(d => d.sampleId.length));
+           columnWidths.push(Math.max(maxIdLength * 7.2 + cellPadding * 2, 100));
+    
+           selectedFields.forEach((fieldName, i) => {
+             const maxContentLength = Math.max(
+               fieldName.length,
+               ...leafData.map(d => (d.metadataValues[i] || "").length)
+             );
+             columnWidths.push(maxContentLength * 7.2 + cellPadding * 2);
+           });
+    
+           const tableWidth = columnWidths.reduce((a, b) => a + b, 0);
+           const tableHeight = headerHeight + ((leafData.length + 1) * (rowHeight + 0.75)); // +0.75 is a "Fudge factor"
+    
+           // Position table - header sits above first leaf
+           const firstLeafY = leafData[0].y;
+           const tableX = maxX + leftMargin;
+           const tableY = firstLeafY - (2 * headerHeight);
+    
+           console.debug(`Table positioned at x=${tableX}, y=${tableY}, first leaf at y=${firstLeafY}`);
+    
+           const foreignObject = svg.append("foreignObject")
+                 .attr("id", "metadata-table-container")
+                 .attr("x", tableX)
+                 .attr("y", tableY)
+                 .attr("width", tableWidth)
+                 .attr("height", tableHeight);
+    
+           const tableDiv = foreignObject.append("xhtml:div")
+                 .style("font-family", "monospace, monospace")
+                 .style("font-size", fontSize + "px")
+                 .style("width", tableWidth + "px")
+                 .style("height", tableHeight + "px")
+                 .style("overflow", "visible");
+    
+           const table = tableDiv.append("table")
+                 .style("border-collapse", "collapse")
+                 .style("width", "100%")
+                 .style("table-layout", "fixed")
+                 .style("background-color", "rgba(255, 255, 255, 0.95)");
+    
+           // Create header
+           const thead = table.append("thead");
+           const headerRow = thead.append("tr")
+                 .style("height", headerHeight + "px");
+    
+           headerRow.append("th")
+             .style("padding", "0")
+             .style("text-align", "left")
+             .style("border-bottom", "2px solid #333")
+             .style("border-right", "1px solid #ddd")
+             .style("font-weight", "bold")
+             .style("width", columnWidths[0] + "px")
+             .style("background-color", "#f0f0f0")
+             .style("line-height", headerHeight + "px")
+             .style("padding-left", cellPadding + "px")
+             .text("sample_id");
+    
+           selectedFields.forEach((fieldName, i) => {
+             headerRow.append("th")
+               .style("padding", "0")
+               .style("text-align", "left")
+               .style("border-bottom", "2px solid #333")
+               .style("border-right", i < selectedFields.length - 1 ? "1px solid #ddd" : "none")
+               .style("font-weight", "bold")
+               .style("width", columnWidths[i + 1] + "px")
+               .style("background-color", "#f0f0f0")
+               .style("line-height", headerHeight + "px")
+               .style("padding-left", cellPadding + "px")
+               .text(fieldName);
+           });
+    
+           // Create tbody with rows
+           const tbody = table.append("tbody");
+    
+           leafData.forEach((leaf, index) => {
+             const row = tbody.append("tr")
+                   .style("height", rowHeight + "px")
+                   .style("border-bottom", "1px solid #eee");
+        
+             row.append("td")
+               .style("padding", "0")
+               .style("text-align", "left")
+               .style("border-right", "1px solid #ddd")
+               .style("width", columnWidths[0] + "px")
+               .style("line-height", rowHeight + "px")
+               .style("padding-left", cellPadding + "px")
+               .text(leaf.sampleId);
+        
+             leaf.metadataValues.forEach((val, i) => {
+               row.append("td")
+                 .style("padding", "0")
+                 .style("text-align", "left")
+                 .style("border-right", i < leaf.metadataValues.length - 1 ? "1px solid #ddd" : "none")
+                 .style("width", columnWidths[i + 1] + "px")
+                 .style("line-height", rowHeight + "px")
+                 .style("padding-left", cellPadding + "px")
+                 .text(val || "");
+             });
+           });
+
+           // Update viewBox to accommodate the table
+           const newWidth = tableX + tableWidth + 50;
+           const viewBoxAttr = svg.attr("viewBox");
+           if (viewBoxAttr) {
+             const [minX, minY, width, height] = viewBoxAttr.split(/[\s,]+/).map(Number);
+             svg.attr("width", newWidth)
+               .attr("viewBox", `${minX} ${minY} ${newWidth} ${height}`);
+           }
+         }
+         
 
         /**
          * Attaches event listeners to all metadata checkboxes in the 
@@ -3715,6 +3855,11 @@
             const xlinkns = "http://www.w3.org/1999/xlink";
             const svgns = "http://www.w3.org/2000/svg";
             svg = svg.cloneNode(true);
+
+            svg.querySelectorAll('.leaf-node-label, .leaf-node text, .inner-node text').forEach(textElement => {
+                textElement.style.fontFamily = 'monospace, monospace';
+                textElement.style.whiteSpace = 'pre'; // Ensure whitespace preservation
+            });
                         
             const lgd = document.getElementById("colour-legend");
             const legend_width = lgd.clientWidth;
