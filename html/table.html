@@ -2554,6 +2554,22 @@
             selectedNodes.style.height = `${Math.max(availableHeight, minHeight)}px`;
         }
 
+        function populateDateFieldSelector() {
+            const selector = document.getElementById('date-field-selector');
+            if (!selector || !TABLE_HEADERS) return;
+    
+            // Clear existing options except the first
+            selector.innerHTML = '<option value="">Select date field...</option>';
+    
+            // Add each header as an option
+            TABLE_HEADERS.slice(1).forEach((header, index) => {
+              const option = document.createElement('option');
+              option.value = index + 1; // Column index
+              option.textContent = header;
+              selector.appendChild(option);
+            });
+        }
+
         /**
          * Creates and populates an HTML table with parsed metadata, then initializes a DataTable.
          *
@@ -2599,6 +2615,8 @@
             // ? A bit odd we are making the table with HTML then converting to jquery datatable...
             CreateDataTable();
             adjustSelectedNodesHeight();
+
+            populateDateFieldSelector();
         };
 
         let CreateColoringGroups = (array_vals) => {
@@ -4165,7 +4183,158 @@
         document.addEventListener('mouseup', stopDrag, true);
     };
 
+    // Date parsing helper functions
+    function setDateRange(days) {
+        const today = new Date();
+        const fromDate = new Date(today);
+        fromDate.setDate(today.getDate() - days);
+    
+        document.getElementById('date-to').valueAsDate = today;
+        document.getElementById('date-from').valueAsDate = fromDate;
+    }
 
+    function parseDate(dateString) {
+        // Try to parse various date formats
+        // ISO format: 2024-01-15
+        // US format: 01/15/2024
+        // Other formats...
+    
+        if (!dateString || dateString.trim() === '') return null;
+    
+        // Try ISO format first (YYYY-MM-DD)
+        let date = new Date(dateString);
+        if (!isNaN(date.getTime())) return date;
+    
+        // Try other common formats
+        const formats = [
+            /^(\d{4})-(\d{2})-(\d{2})$/, // YYYY-MM-DD
+            /^(\d{2})\/(\d{2})\/(\d{4})$/, // MM/DD/YYYY
+            /^(\d{2})-(\d{2})-(\d{4})$/, // MM-DD-YYYY
+        ];
+    
+        for (const format of formats) {
+            const match = dateString.match(format);
+            if (match) {
+                date = new Date(dateString);
+                if (!isNaN(date.getTime())) return date;
+            }
+        }
+    
+        console.warn(`Could not parse date: ${dateString}`);
+        return null;
+    }
+
+    function applyDateFilter() {
+        const fieldIndex = document.getElementById('date-field-selector').value;
+        const fromDateInput = document.getElementById('date-from').value;
+        const toDateInput = document.getElementById('date-to').value;
+    
+        if (!fieldIndex) {
+            Swal.fire({
+                title: "No Field Selected",
+                text: "Please select a date field first.",
+                icon: "warning"
+            });
+            return;
+        }
+    
+        if (!fromDateInput || !toDateInput) {
+            Swal.fire({
+                title: "Missing Dates",
+                text: "Please select both from and to dates.",
+                icon: "warning"
+            });
+            return;
+        }
+    
+        const fromDate = new Date(fromDateInput);
+        const toDate = new Date(toDateInput);
+        toDate.setHours(23, 59, 59, 999); // Include the entire end date
+    
+        // Find matching samples
+        const matchingSamples = [];
+        const nonMatchingSamples = [];
+        const parseErrors = [];
+    
+        ORIGINAL_DATA.forEach((row, sampleId) => {
+            const dateValue = row[fieldIndex];
+            const parsedDate = parseDate(dateValue);
+        
+            if (parsedDate === null) {
+                parseErrors.push(sampleId);
+                nonMatchingSamples.push(sampleId);
+            } else if (parsedDate >= fromDate && parsedDate <= toDate) {
+                matchingSamples.push(sampleId);
+            } else {
+                nonMatchingSamples.push(sampleId);
+            }
+        });
+    
+        console.debug(`Found ${matchingSamples.length} samples in date range`);
+        console.debug(`${parseErrors.length} samples had unparseable dates`);
+    
+        // Color the matching nodes
+        const highlightColor = "#FF6B6B"; // Red/coral for recent samples
+        const defaultColor = "#999";
+    
+        matchingSamples.forEach(sampleId => {
+            const node = document.querySelector(`#TreeSVG [id='${sampleId}']`);
+            if (node) {
+                const circle = node.querySelector('circle');
+                if (circle) {
+                    // Store original color if not already highlighted
+                    if (!circle.dataset.datefiltered) {
+                        circle.dataset.originalcolor = circle.style.fill || defaultColor;
+                    }
+                    circle.dataset.datefiltered = "true";
+                    circle.style.fill = highlightColor;
+                }
+            }
+        });
+    
+        // Reset non-matching nodes to original color
+        nonMatchingSamples.forEach(sampleId => {
+            const node = document.querySelector(`#TreeSVG [id='${sampleId}']`);
+            if (node) {
+                const circle = node.querySelector('circle');
+                if (circle && circle.dataset.datefiltered) {
+                    circle.style.fill = circle.dataset.originalcolor || defaultColor;
+                    delete circle.dataset.datefiltered;
+                    delete circle.dataset.originalcolor;
+                }
+            }
+        });
+    
+        // Show results
+        Swal.fire({
+            title: "Date Filter Applied",
+            html: `
+                <p><strong>${matchingSamples.length}</strong> samples found in date range</p>
+                <p>From: ${fromDateInput}</p>
+                <p>To: ${toDateInput}</p>
+                ${parseErrors.length > 0 ? `<p class="text-warning"><small>${parseErrors.length} samples had unparseable dates</small></p>` : ''}
+            `,
+            icon: "success"
+        });
+    }
+
+    function clearDateFilter() {
+        const defaultColor = "#999";
+    
+        // Reset all date-filtered nodes
+        document.querySelectorAll('circle[data-datefiltered="true"]').forEach(circle => {
+            circle.style.fill = circle.dataset.originalcolor || defaultColor;
+            delete circle.dataset.datefiltered;
+            delete circle.dataset.originalcolor;
+        });
+    
+        // Clear the form
+        document.getElementById('date-from').value = '';
+        document.getElementById('date-to').value = '';
+        document.getElementById('date-field-selector').value = '';
+    
+        console.debug("Date filter cleared");
+    }
 
     </script>
 </head>
@@ -4292,6 +4461,48 @@
                                     <button id="legend_dropdown_button" class="btn btn-danger btn-sm dropdown-toggle w-100 text-wrap" type="button" data-toggle="tooltip" data-placement="top" title="List of fields to colour nodes by.">
                                         Awaiting metadata</button>
                                 </div>
+
+                                <!-- Begin New Date Selection UI -->
+                                <div class="border border-secondary rounded p-2 mb-2">
+                                  <small class="fw-bold d-block mb-2">Filter by Date Range</small>
+                                  
+                                  <!-- Field selector -->
+                                  <select id="date-field-selector" class="form-select form-select-sm mb-2">
+                                    <option value="">Select date field...</option>
+                                    <!-- Will be populated dynamically -->
+                                  </select>
+
+                                  <!-- Date inputs -->
+                                  <div class="d-flex gap-1 mb-2">
+                                    <div class="flex-grow-1">
+                                      <label for="date-from" class="form-label" style="font-size: 0.75rem;">From</label>
+                                      <input type="date" id="date-from" class="form-control form-control-sm">
+                                    </div>
+                                    <div class="flex-grow-1">
+                                      <label for="date-to" class="form-label" style="font-size: 0.75rem;">To</label>
+                                      <input type="date" id="date-to" class="form-control form-control-sm">
+                                    </div>
+                                  </div>
+    
+                                  <!-- Quick filters -->
+                                  <div class="btn-group btn-group-sm w-100 mb-2" role="group">
+                                    <button type="button" class="btn btn-outline-primary" onclick="setDateRange(30)">Last 30d</button>
+                                    <button type="button" class="btn btn-outline-primary" onclick="setDateRange(90)">Last 90d</button>
+                                    <button type="button" class="btn btn-outline-primary" onclick="setDateRange(365)">Last Year</button>
+                                  </div>
+    
+                                  <!-- Apply button -->
+                                  <button id="apply-date-filter" class="btn btn-primary btn-sm w-100" onclick="applyDateFilter()">
+                                    <i class="bi bi-funnel"></i> Apply Date Filter
+                                  </button>
+    
+                                  <!-- Clear button -->
+                                  <button id="clear-date-filter" class="btn btn-secondary btn-sm w-100 mt-1" onclick="clearDateFilter()">
+                                    <i class="bi bi-x-circle"></i> Clear Filter
+                                  </button>
+                                </div>
+                                <!-- End New Date Selection UI -->
+                                
                                 <div id="dropdown_append_metadata2nodes"  class="d-flex flex-wrap p-0 dropdown mb-1">
                                     <button id="metadata_fields_dropdown_button" class="btn btn-danger btn-sm dropdown-toggle w-100 text-wrap" type="button" data-toggle="tooltip" 
                                     data-placement="top" data-bs-auto-close="outside" title="List of fields to colour nodes by">
